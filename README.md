@@ -7,6 +7,23 @@ profile then synthesizes the independent answers.
 
 > Hermes agents were called profiles; `hermes profile` is still the CLI.
 
+## Install
+
+Each Hermes agent has its own isolated plugin directory, so install this plugin in
+each agent where you want the `/profile-moa` command and `profile_moa` tool:
+
+```
+# default agent
+hermes plugins install Franzferdinan51/Profile-MoA-Hermes --enable
+
+# a named agent (agents are isolated; repeat per agent that needs the command/tool)
+hermes -p researcher plugins install Franzferdinan51/Profile-MoA-Hermes --enable
+```
+
+Manual alternative: place this repo at `~/.hermes/plugins/profile-moa` (or
+`~/.hermes/profiles/<agent>/plugins/profile-moa`) and run `hermes plugins enable profile-moa`
+(add `-p <agent>` for a named agent). Validate with `hermes plugins validate <dir>`.
+
 ## Use
 
 Chat slash command:
