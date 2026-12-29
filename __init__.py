@@ -47,11 +47,25 @@ def register(ctx) -> None:
     # Import inside register(): discovery imports the package before handlers run.
     from . import engine
 
-    def _profile_moa_tool(args):
-        return engine.handle_tool(args, get_config=ctx.get_config)
+    def _session_cwd():
+        # Docs: subprocesses started during a slash command or tool call should run in the
+        # calling session's working directory, never the gateway's own cwd.
+        getter = getattr(ctx, "session_cwd", None)
+        if not callable(getter):
+            return None
+        try:
+            value = getter()
+        except Exception:
+            return None
+        return value if isinstance(value, str) and value else None
 
-    def _profile_moa_command(raw_args: str):
-        return engine.handle_command(raw_args, get_config=ctx.get_config)
+    # Plugin handlers receive optional session context kwargs (session_id, parent_agent, ...)
+    # when they declare them; accept **kwargs so Hermes can pass them safely.
+    def _profile_moa_tool(args, **_kwargs):
+        return engine.handle_tool(args, get_config=ctx.get_config, cwd=_session_cwd())
+
+    def _profile_moa_command(raw_args: str, **_kwargs):
+        return engine.handle_command(raw_args, get_config=ctx.get_config, cwd=_session_cwd())
 
     ctx.register_tool(
         name="profile_moa",

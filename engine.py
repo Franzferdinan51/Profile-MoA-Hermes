@@ -20,7 +20,11 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 MAX_PROFILES = 8
-_SAFE_PROFILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+# Mirrors Hermes hermes_constants.PROFILE_ID_RE: lowercase, digits, '_' and '-'.
+_SAFE_PROFILE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
+# Mirrors Hermes hermes_constants._PROFILE_IDENTITY_MARKERS.
+_PROFILE_IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
+_DELETED_PROFILES_DIR = ".deleted"
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _PHONE_RE = re.compile(
     r"(?<![\w.+-])"
@@ -107,7 +111,7 @@ def current_profile_name() -> str:
             return value
     home = _hermes_home()
     try:
-        if home.parent.name == "profiles":
+        if home.parent.name == "profiles" and _SAFE_PROFILE.match(home.name):
             return home.name
     except Exception:
         pass
@@ -143,20 +147,29 @@ class ProfileInfo:
     description: str = ""
 
 
+def _has_profile_identity(home: Path) -> bool:
+    """Same rule as Hermes named_profile_has_identity (including dangling symlinked markers)."""
+    return any((home / marker).is_file() or (home / marker).is_symlink() for marker in _PROFILE_IDENTITY_MARKERS)
+
+
 def discover_profiles() -> dict[str, ProfileInfo]:
-    """Discover the default profile and named profiles under profiles/."""
+    """Discover the default profile and live named profiles under profiles/ (Hermes agent rules)."""
     root = profile_root()
-    found: dict[str, ProfileInfo] = {}
-    if (root / "config.yaml").exists() or (root / "SOUL.md").exists() or root.exists():
-        found["default"] = ProfileInfo("default", root, _read_description(root))
+    found: dict[str, ProfileInfo] = {"default": ProfileInfo("default", root, _read_description(root))}
     profiles_dir = root / "profiles"
     if profiles_dir.is_dir():
-        for child in sorted(profiles_dir.iterdir(), key=lambda p: p.name.lower()):
-            if not child.is_dir():
+        try:
+            entries = sorted(profiles_dir.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            entries = []
+        for child in entries:
+            if child.name == "default" or child.name.startswith("."):
                 continue
-            if not _SAFE_PROFILE.match(child.name):
+            if not child.is_dir() or not _SAFE_PROFILE.match(child.name):
                 continue
-            if not ((child / "profile.yaml").exists() or (child / "config.yaml").exists() or (child / "SOUL.md").exists()):
+            if not _has_profile_identity(child):
+                continue
+            if (profiles_dir / _DELETED_PROFILES_DIR / child.name).exists():
                 continue
             found[child.name] = ProfileInfo(child.name, child, _read_description(child))
     return found
@@ -292,10 +305,23 @@ def _parse_stream_result(stdout: str, stderr: str, exit_code: int) -> tuple[str 
     return None, "profile run produced no final answer" + (f": {detail}" if detail else ""), {"exit_code": exit_code}
 
 
-def run_one_profile(profile: str, prompt: str, settings: Settings, timeout: float | None = None) -> dict[str, Any]:
+def run_one_profile(
+    profile: str,
+    prompt: str,
+    settings: Settings,
+    timeout: float | None = None,
+    cwd: str | None = None,
+) -> dict[str, Any]:
     """Run one profile as a one-shot Hermes session and return its answer."""
     started = time.perf_counter()
     timeout_s = float(timeout if timeout is not None else settings.timeout_seconds)
+    workdir: str | None = None
+    if cwd:
+        try:
+            if Path(cwd).is_dir():
+                workdir = str(cwd)
+        except OSError:
+            workdir = None
     cmd = [
         *_hermes_prefix(),
         "-p",
@@ -326,6 +352,7 @@ def run_one_profile(profile: str, prompt: str, settings: Settings, timeout: floa
             errors="replace",
             timeout=timeout_s,
             env=env,
+            cwd=workdir,
             check=False,
         )
     except subprocess.TimeoutExpired:
@@ -444,6 +471,7 @@ def run_profile_moa(
     aggregator: str | None = None,
     settings: Settings | None = None,
     available: dict[str, ProfileInfo] | None = None,
+    cwd: str | None = None,
 ) -> dict[str, Any]:
     """Run the advisor panel and aggregate. Returns a JSON-serialisable dict."""
     started = time.perf_counter()
@@ -530,7 +558,7 @@ def run_profile_moa(
     results_by_name: dict[str, dict[str, Any]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(settings.max_parallel, len(requested))) as pool:
         futures = {
-            pool.submit(run_one_profile, name, prompts[name], settings, settings.timeout_seconds): name
+            pool.submit(run_one_profile, name, prompts[name], settings, settings.timeout_seconds, cwd): name
             for name in requested
         }
         for future in concurrent.futures.as_completed(futures):
@@ -569,7 +597,7 @@ def run_profile_moa(
         degraded_policy=settings.degraded_reference_policy,
         privacy_full=settings.privacy_filter == "full",
     )
-    agg_result = run_one_profile(agg, aggregator_prompt, settings, settings.aggregator_timeout_seconds)
+    agg_result = run_one_profile(agg, aggregator_prompt, settings, settings.aggregator_timeout_seconds, cwd)
     elapsed = round(time.perf_counter() - started, 2)
 
     def displayed_results(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -750,7 +778,11 @@ def format_command_result(result: dict[str, Any], show_workers: bool = False) ->
     return "\n".join(lines)
 
 
-def handle_tool(args: dict[str, Any], get_config: Callable[[str, Any], Any] | None = None) -> str:
+def handle_tool(
+    args: dict[str, Any],
+    get_config: Callable[[str, Any], Any] | None = None,
+    cwd: str | None = None,
+) -> str:
     """Tool handler: always returns a JSON string and never raises."""
     try:
         if not isinstance(args, dict):
@@ -767,7 +799,7 @@ def handle_tool(args: dict[str, Any], get_config: Callable[[str, Any], Any] | No
         if aggregator is not None and not isinstance(aggregator, str):
             return json.dumps({"ok": False, "error": "aggregator must be a profile name"})
         settings = load_settings(get_config)
-        result = run_profile_moa(query, profiles=profiles, aggregator=aggregator, settings=settings)
+        result = run_profile_moa(query, profiles=profiles, aggregator=aggregator, settings=settings, cwd=cwd)
         if result.get("ok"):
             out: dict[str, Any] = {
                 "ok": True,
@@ -806,7 +838,11 @@ def handle_tool(args: dict[str, Any], get_config: Callable[[str, Any], Any] | No
         return json.dumps({"ok": False, "error": f"profile_moa failed: {exc}"}, ensure_ascii=False)
 
 
-def handle_command(raw_args: str, get_config: Callable[[str, Any], Any] | None = None) -> str:
+def handle_command(
+    raw_args: str,
+    get_config: Callable[[str, Any], Any] | None = None,
+    cwd: str | None = None,
+) -> str:
     try:
         settings = load_settings(get_config)
         available = discover_profiles()
@@ -821,6 +857,7 @@ def handle_command(raw_args: str, get_config: Callable[[str, Any], Any] | None =
             aggregator=parsed.get("aggregator"),
             settings=settings,
             available=available,
+            cwd=cwd,
         )
         return format_command_result(result, show_workers=bool(parsed.get("show")))
     except Exception as exc:

@@ -56,8 +56,8 @@ config_schema:
     default: 8000
   analysis_only:
     type: bool
-    label: "Analysis-only advisors"
-    description: "Run advisor profiles with only the harmless todo toolset, so they cannot edit files, run commands, browse or delegate. Turn off to let each profile use its normal toolsets."
+    label: "Analysis-only profile runs"
+    description: "Run every profile pass (advisors and aggregator) with only the harmless todo toolset, so they cannot edit files, run commands, browse or delegate. Turn off to let them use their normal toolsets."
     default: true
   max_turns:
     type: int
