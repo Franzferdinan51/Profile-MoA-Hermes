@@ -1,0 +1,76 @@
+manifest_version: 2
+api_version: 1
+name: profile-moa
+label: Profile MoA
+version: 0.1.0
+kind: standalone
+description: >-
+  Mixture-of-Agents over Hermes agent profiles: selected profiles answer independently
+  using their own persona, skills, memory and configured model, then an aggregator
+  profile synthesizes the final answer. Adds the profile_moa tool and /profile-moa.
+author: Franzferdinan51
+license: MIT
+requires_hermes: ">=0.22.2"
+tags: [mixture-of-agents, profiles, delegation, council]
+provides_tools:
+  - profile_moa
+provides_commands:
+  - profile-moa
+provides_hooks: []
+requires_env: []
+config_schema:
+  profiles:
+    type: list
+    label: "Default advisor profiles"
+    description: "Profiles consulted by default. Empty uses researcher, ops and software-engineer if present, otherwise every other profile."
+    default: ["researcher", "ops", "software-engineer"]
+  aggregator:
+    type: str
+    label: "Aggregator profile"
+    description: "Profile that synthesizes the final answer. Empty uses the profile running the command."
+    default: ""
+  timeout_seconds:
+    type: int
+    label: "Advisor timeout (seconds)"
+    description: "Per-profile time limit for the independent answers."
+    default: 180
+  aggregator_timeout_seconds:
+    type: int
+    label: "Aggregator timeout (seconds)"
+    description: "Time limit for the synthesizer profile."
+    default: 240
+  max_parallel:
+    type: int
+    label: "Maximum profiles in parallel"
+    description: "Concurrency cap for advisor profile runs (1-8)."
+    default: 4
+  max_prompt_chars:
+    type: int
+    label: "Maximum question length"
+    description: "Reject questions longer than this many characters."
+    default: 12000
+  max_output_chars:
+    type: int
+    label: "Advisor answer cap"
+    description: "Longest advisor answer handed to the aggregator, per profile."
+    default: 8000
+  analysis_only:
+    type: bool
+    label: "Analysis-only advisors"
+    description: "Run advisor profiles with only the harmless todo toolset, so they cannot edit files, run commands, browse or delegate. Turn off to let each profile use its normal toolsets."
+    default: true
+  max_turns:
+    type: int
+    label: "Maximum agent turns per profile"
+    description: "Bounded tool-calling iterations for each profile run (1-12)."
+    default: 4
+  degraded_reference_policy:
+    type: str
+    label: "Degraded reference policy"
+    description: "loud (default): tell the aggregator when advisor profiles fail; silent: do not mention unavailable advisors in the aggregator prompt."
+    default: loud
+  privacy_filter:
+    type: str
+    label: "Privacy filter"
+    description: "Empty (off), display (redact emails/phones in returned advisor outputs), or full (also redact advisor text sent to the aggregator)."
+    default: ""
